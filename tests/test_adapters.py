@@ -11,7 +11,7 @@ from flight_deals.adapters import (
     low_cost_carrier,
     registry,
 )
-from flight_deals.models import Deal, SourceType
+from flight_deals.models import Baggage, Deal, SourceType
 
 ALL_MOCKS = [MockAggregatorAdapter, MockDealSiteAdapter, legacy_carrier, low_cost_carrier]
 
@@ -44,11 +44,16 @@ def test_source_types_cover_all_kinds():
 class TestAggregator:
     def test_normalizes_native_record(self, query):
         record = {
-            "MinPrice": 370, "Currency": "ILS",
+            "TripType": "RoundTrip", "MinPrice": 370, "Currency": "ILS",
             "OutboundLeg": {"OriginId": "TLV", "DestinationId": "ATH",
-                            "DepartureDate": "2027-01-05T00:00:00", "CarrierIds": ["W6", "A3"]},
+                            "DepartureDate": "2027-01-05T00:00:00", "CarrierIds": ["W6", "A3"],
+                            "DepartureDateTime": "2027-01-05T06:10:00",
+                            "ArrivalDateTime": "2027-01-05T10:45:00",
+                            "Stops": [{"Code": "IST", "LayoverMinutes": 135}]},
             "InboundLeg": {"OriginId": "ATH", "DestinationId": "TLV",
-                           "DepartureDate": "2027-01-09T00:00:00"},
+                           "DepartureDate": "2027-01-09T00:00:00",
+                           "DepartureDateTime": "2027-01-09T18:00:00",
+                           "ArrivalDateTime": "2027-01-09T20:00:00", "Stops": []},
         }
         [deal] = MockAggregatorAdapter(records=[record]).search(query)
         assert deal.destination == "ATH" and deal.destination_name == "Athens"
@@ -57,9 +62,12 @@ class TestAggregator:
         assert (deal.price, deal.currency) == (370, "ILS")
         assert deal.airline == "W6,A3"
         assert deal.url.endswith("/tlv/ath/270105/270109")
+        assert (deal.stops, deal.outbound_stops, deal.return_stops) == (1, 1, 0)
+        assert (deal.layover_airports, deal.layover_minutes) == (("IST",), (135,))
+        assert deal.effective_days == 4.3
 
     def test_skips_malformed_records(self, query):
-        adapter = MockAggregatorAdapter(records=[{"MinPrice": 1}])
+        adapter = MockAggregatorAdapter(records=[{"TripType": "RoundTrip", "InboundLeg": {"x": 1}}])
         assert adapter.search(query) == []
         assert adapter.skipped == 1
 
@@ -77,7 +85,8 @@ class TestDealSite:
         assert deal.source_type == SourceType.DEAL_SITE
 
     def test_euro_price(self, query):
-        [deal] = MockDealSiteAdapter(records=[self.post(title="Tel Aviv to Rome for €1,049")]).search(query)
+        post = self.post(title="Tel Aviv to Rome for €1,049 round trip")
+        [deal] = MockDealSiteAdapter(records=[post]).search(query)
         assert (deal.destination, deal.price, deal.currency) == ("FCO", 1049, "EUR")
 
     def test_ignores_other_origins_without_counting_as_error(self, query):
@@ -87,7 +96,7 @@ class TestDealSite:
 
     @pytest.mark.parametrize("bad", [
         {"title": "Mystery deal!!"},
-        {"title": "Tel Aviv to Atlantis from $10"},
+        {"title": "Tel Aviv to Atlantis from $10 return"},
         {"dates": "soon"},
     ])
     def test_malformed_posts_are_skipped(self, query, bad):
@@ -96,10 +105,12 @@ class TestDealSite:
         assert adapter.skipped == 1
 
     def test_generated_feed_includes_noise_that_gets_dropped(self, query):
-        adapter = MockDealSiteAdapter(count=5)
+        adapter = MockDealSiteAdapter(count=6)
         deals = adapter.search(query)
-        assert len(deals) == 5  # other-origin post filtered, broken post skipped
+        # 6th post is one-way; other-origin post filtered; broken post skipped
+        assert len(deals) == 5
         assert adapter.skipped == 1
+        assert adapter.skipped_not_round_trip == 1
 
 
 class TestAirline:
@@ -111,11 +122,20 @@ class TestAirline:
     def test_normalizes_native_record(self, query):
         adapter = MockAirlineAdapter(
             name="t", carrier_code="ZZ", carrier_name="Test Air", routes=["ATH"],
-            records=[{"route": "TLV-ATH", "out": "05/01/2027", "ret": "12/01/2027",
-                      "fare": {"amount": "79.90", "currency": "EUR"}}],
+            records=[{
+                "bundle": "standard",
+                "outbound": {"route": "TLV-ATH", "date": "05/01/2027", "dep": "22:30", "arr": "00:40+1",
+                             "fare": {"amount": "39.90", "currency": "EUR"}},
+                "inbound": {"route": "ATH-TLV", "date": "12/01/2027", "dep": "06:15", "arr": "08:20",
+                            "fare": {"amount": "40.00", "currency": "EUR"}},
+            }],
         )
         [deal] = adapter.search(query)
         assert (deal.price, deal.currency, deal.trip_days) == (79.9, "EUR", 7)
+        assert deal.stops == 0 and deal.is_direct
+        assert (deal.fare_type, deal.baggage_included) == ("standard", Baggage.CABIN_BAG)
+        assert deal.arrive_at.isoformat() == "2027-01-06T00:40:00"
+        assert deal.effective_days == 6.2
         assert deal.url == "https://zz.airline.example/book?from=TLV&to=ATH&out=2027-01-05&ret=2027-01-12"
 
 

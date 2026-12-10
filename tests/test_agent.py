@@ -114,26 +114,34 @@ def test_duplicate_adapter_names_rejected():
 
 
 def test_default_agent_uses_all_mock_sources_from_tlv():
-    result = DealDiscoveryAgent().discover(today=TODAY)
+    result = DealDiscoveryAgent().discover(today=TODAY, sort="price")
     assert result.query.origin == "TLV"
     assert result.deals
     prices = [d.price for d in result.deals]
     assert prices == sorted(prices)
+    assert result.skipped_not_round_trip > 0  # mocks include one-way fares, all dropped
+    assert all(d.trip_type == "round_trip" and d.return_date for d in result.deals)
     assert {s.source_type for s in result.stats} == {"aggregator", "deal_site", "airline"}
     assert not result.errors
 
 
 def test_cli_json_output(capsys):
-    assert main(["--today", "2026-12-10", "--json", "--limit", "5", "--currency", "ILS"]) == 0
+    assert main(["--today", "2026-12-10", "--json", "--limit", "5", "--currency", "ILS",
+                 "--sort", "price"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["query"]["origin"] == "TLV"
     assert len(data["deals"]) == 5
     assert all(d["currency"] == "ILS" for d in data["deals"])
+    assert all(d["trip_type"] == "round_trip" for d in data["deals"])
+    assert {"stops", "layover_airports", "layover_minutes", "stops_label", "baggage_included",
+            "fare_type", "effective_days", "quality_notes", "price_alert"} <= data["deals"][0].keys()
     prices = [d["price"] for d in data["deals"]]
     assert prices == sorted(prices)
 
 
 def test_cli_table_and_bad_source(capsys):
     assert main(["--today", "2026-12-10", "--limit", "3"]) == 0
-    assert "Cheapest trips from TLV" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Cheapest ROUND-TRIP deals from TLV" in out
+    assert "Round-trip USD" in out and "total round-trip fare" in out
     assert main(["--sources", "nope"]) == 2

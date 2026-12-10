@@ -45,6 +45,12 @@ class Settings:
     adapter_timeout_seconds: float = 20.0
     # Names of adapters to run; empty means "all registered".
     enabled_sources: tuple[str, ...] = ()
+    # Ranking: each stop adds this fraction of the price to a deal's ranking
+    # score (never to the displayed price). With 0.10, a direct flight up to
+    # ~10% dearer ranks above a 1-stop one. 0 means strict price order.
+    stop_penalty_pct: float = 0.10
+    # Optional price alert: flag round-trip deals strictly under this many USD.
+    alert_under_usd: float | None = None
     fx_per_usd: Mapping[str, float] = field(default_factory=lambda: dict(DEFAULT_FX_PER_USD))
 
     def __post_init__(self) -> None:
@@ -61,6 +67,10 @@ class Settings:
             raise ValueError("require 0 <= min_trip_days <= max_trip_days")
         if self.max_results <= 0:
             raise ValueError("max_results must be positive")
+        if self.stop_penalty_pct < 0:
+            raise ValueError("stop_penalty_pct must be >= 0")
+        if self.alert_under_usd is not None and self.alert_under_usd <= 0:
+            raise ValueError("alert_under_usd must be positive")
 
     def build_query(self, today: date | None = None) -> SearchQuery:
         """Turn the settings into a concrete, date-bounded search query."""
@@ -96,8 +106,9 @@ class Settings:
         for name in int_fields:
             if (value := env.get(ENV_PREFIX + name.upper())) is not None:
                 kwargs[name] = int(value)
-        if (value := env.get(ENV_PREFIX + "ADAPTER_TIMEOUT_SECONDS")) is not None:
-            kwargs["adapter_timeout_seconds"] = float(value)
+        for name in ("adapter_timeout_seconds", "stop_penalty_pct", "alert_under_usd"):
+            if (value := env.get(ENV_PREFIX + name.upper())) is not None:
+                kwargs[name] = float(value)
         if (value := env.get(ENV_PREFIX + "ENABLED_SOURCES")) is not None:
             kwargs["enabled_sources"] = tuple(s.strip() for s in value.split(",") if s.strip())
         return cls(**kwargs)
