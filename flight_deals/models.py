@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import Enum
 
 TRIP_TYPE = "round_trip"
@@ -36,7 +36,15 @@ class NotRoundTripError(ValueError):
 
 @dataclass(frozen=True)
 class SearchQuery:
-    """An open-ended search: origin + date window, no destination or budget."""
+    """What adapters are asked for: origin, date windows, trip length, destinations.
+
+    * ``destinations`` empty means "everywhere" (open discovery).
+    * ``min_trip_days``/``max_trip_days`` count nights: return date minus
+      departure date.
+    * ``earliest_return``/``latest_return`` optionally bound the return date
+      independently of the departure window.
+    * ``as_of`` is the date the search runs ("today"), for history and drift.
+    """
 
     origin: str
     earliest_departure: date
@@ -44,12 +52,67 @@ class SearchQuery:
     min_trip_days: int
     max_trip_days: int
     currency: str = "USD"
+    destinations: frozenset[str] = frozenset()
+    earliest_return: date | None = None
+    latest_return: date | None = None
+    as_of: date | None = None
 
     def __post_init__(self) -> None:
         if self.latest_departure < self.earliest_departure:
             raise ValueError("latest_departure must not be before earliest_departure")
         if not 0 <= self.min_trip_days <= self.max_trip_days:
             raise ValueError("require 0 <= min_trip_days <= max_trip_days")
+        object.__setattr__(
+            self, "destinations", frozenset(d.strip().upper() for d in self.destinations)
+        )
+        if self.earliest_return and self.latest_return and self.latest_return < self.earliest_return:
+            raise ValueError("latest_return must not be before earliest_return")
+        lo, hi = self.return_bounds
+        if hi < lo:
+            raise ValueError("return window cannot be met with this departure window and trip length")
+
+    @property
+    def is_everywhere(self) -> bool:
+        return not self.destinations
+
+    @property
+    def window_days(self) -> int:
+        return (self.latest_departure - self.earliest_departure).days + 1
+
+    @property
+    def return_bounds(self) -> tuple[date, date]:
+        """Earliest/latest feasible return date given every constraint."""
+        lo = self.earliest_departure + timedelta(days=self.min_trip_days)
+        hi = self.latest_departure + timedelta(days=self.max_trip_days)
+        if self.earliest_return:
+            lo = max(lo, self.earliest_return)
+        if self.latest_return:
+            hi = min(hi, self.latest_return)
+        return lo, hi
+
+    def allows_destination(self, code: str) -> bool:
+        return self.is_everywhere or code.upper() in self.destinations
+
+    def nights_range(self, departure: date) -> tuple[int, int] | None:
+        """Allowed (min, max) nights for a given departure date, or None if impossible."""
+        lo, hi = self.min_trip_days, self.max_trip_days
+        if self.earliest_return:
+            lo = max(lo, (self.earliest_return - departure).days)
+        if self.latest_return:
+            hi = min(hi, (self.latest_return - departure).days)
+        return (lo, hi) if lo <= hi else None
+
+    def covers(self, origin: str, destination: str, departure: date, return_date: date) -> bool:
+        """True if a round trip falls inside every window of this query."""
+        nights = (return_date - departure).days
+        return (
+            origin == self.origin
+            and self.allows_destination(destination)
+            and self.earliest_departure <= departure <= self.latest_departure
+            and self.min_trip_days <= nights <= self.max_trip_days
+            and (self.earliest_return is None or return_date >= self.earliest_return)
+            and (self.latest_return is None or return_date <= self.latest_return)
+        )
 
 
 def _iata(code: str) -> str:

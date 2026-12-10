@@ -11,6 +11,16 @@ from flight_deals.models import Deal, SearchQuery, SourceType
 TODAY = date(2026, 12, 10)
 
 
+@pytest.fixture(autouse=True)
+def isolated_state(tmp_path, monkeypatch):
+    """Keep CLI state (price history, alert log) out of the real home directory."""
+    state_dir = tmp_path / "state"
+    monkeypatch.setenv("FLIGHT_DEALS_STATE_DIR", str(state_dir))
+    for var in ("FLIGHT_DEALS_ALERT_UNDER_USD", "FLIGHT_DEALS_ORIGIN", "FLIGHT_DEALS_CURRENCY"):
+        monkeypatch.delenv(var, raising=False)
+    return state_dir
+
+
 @pytest.fixture
 def today() -> date:
     return TODAY

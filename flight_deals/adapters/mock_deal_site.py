@@ -16,7 +16,7 @@ import random
 import re
 from typing import Iterable
 
-from flight_deals.adapters._mock_data import BASE_FARES_USD, generate_trips
+from flight_deals.adapters._mock_data import BASE_FARES_USD, generate_trips, scaled_count
 from flight_deals.adapters.base import RawRecord, SourceAdapter
 from flight_deals.config import DEFAULT_FX_PER_USD as FX_PER_USD
 from flight_deals.models import Deal, NotRoundTripError, SearchQuery, SourceType
@@ -76,7 +76,7 @@ class MockDealSiteAdapter(SourceAdapter):
         # skew cheap (that is the point of a deal site).
         named = [c for c in BASE_FARES_USD if airport_name(c) != c]
         posts: list[RawRecord] = []
-        for i, trip in enumerate(generate_trips(query, rng, named, self.count, price_factor=0.7)):
+        for i, trip in enumerate(generate_trips(query, rng, named, scaled_count(query, self.count), price_factor=0.7)):
             symbol, ccy = rng.choice([("$", "USD"), ("€", "EUR")])
             one_way = (i + 1) % self.ONE_WAY_EVERY == 0
             amount = round(trip.price_usd * FX_PER_USD[ccy] * (0.5 if one_way else 1))

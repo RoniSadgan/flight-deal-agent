@@ -28,6 +28,7 @@ DEFAULT_FX_PER_USD: dict[str, float] = {
 }
 
 ENV_PREFIX = "FLIGHT_DEALS_"
+DEFAULT_STATE_DIR = "~/.flight-deals"
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,8 @@ class Settings:
     stop_penalty_pct: float = 0.10
     # Optional price alert: flag round-trip deals strictly under this many USD.
     alert_under_usd: float | None = None
+    # Where the CLI keeps price history and the alert log (state.json).
+    state_dir: str = DEFAULT_STATE_DIR
     fx_per_usd: Mapping[str, float] = field(default_factory=lambda: dict(DEFAULT_FX_PER_USD))
 
     def __post_init__(self) -> None:
@@ -100,7 +103,7 @@ class Settings:
             "max_trip_days",
             "max_results",
         )
-        for name in ("origin", "currency"):
+        for name in ("origin", "currency", "state_dir"):
             if (value := env.get(ENV_PREFIX + name.upper())) is not None:
                 kwargs[name] = value
         for name in int_fields:

@@ -13,7 +13,7 @@ from __future__ import annotations
 import random
 from typing import Iterable, Sequence
 
-from flight_deals.adapters._mock_data import MockLeg, generate_trips
+from flight_deals.adapters._mock_data import NO_DIRECT, MockLeg, generate_trips, scaled_count
 from flight_deals.adapters.base import RawRecord, SourceAdapter
 from flight_deals.config import DEFAULT_FX_PER_USD as FX_PER_USD
 from flight_deals.models import Baggage, Deal, NotRoundTripError, SearchQuery, SourceType
@@ -76,7 +76,8 @@ class MockAirlineAdapter(SourceAdapter):
         rng = random.Random(f"{self.name}:{self.seed}")
         out = []
         # An airline's own site sells its nonstop flights.
-        trips = generate_trips(query, rng, self.routes, self.count, self.price_factor, direct_probability=1.0)
+        trips = generate_trips(query, rng, [r for r in self.routes if r not in NO_DIRECT],
+                               scaled_count(query, self.count), self.price_factor, direct_probability=1.0)
         for i, trip in enumerate(trips):
             total = trip.price_usd * FX_PER_USD[self.fare_currency]
             out_share = rng.uniform(0.4, 0.6)

@@ -3,6 +3,11 @@
 Times are naive local wall-clock times and the generator ignores time-zone
 offsets between airports. That is fine for mocks: time on the ground is
 measured between two times at the same (destination) airport.
+
+Prices follow a simple seasonal curve (summer and holidays dearer) and a
+small day-to-day drift keyed on ``query.as_of``. The drift does not change
+which trips are generated, only their prices, so running the same search on
+two different days shows price drops and rises, as a live market would.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ BASE_FARES_USD: dict[str, float] = {
     "BER": 170, "FCO": 160, "MXP": 150, "BCN": 190, "MAD": 210, "LIS": 260,
     "CDG": 230, "AMS": 240, "LTN": 180, "LHR": 300, "TBS": 140, "BUS": 150,
     "DXB": 220, "AUH": 230, "BKK": 520, "JFK": 650,
+    "HKT": 610, "CNX": 640, "GRU": 880, "GIG": 920,
 }
 
 # Approximate direct block times from TLV, in minutes.
@@ -30,7 +36,17 @@ FLIGHT_MINUTES: dict[str, int] = {
     "BER": 255, "FCO": 210, "MXP": 240, "BCN": 285, "MAD": 315, "LIS": 345,
     "CDG": 285, "AMS": 290, "LTN": 300, "LHR": 315, "TBS": 150, "BUS": 140,
     "DXB": 190, "AUH": 195, "BKK": 660, "JFK": 720,
+    "HKT": 720, "CNX": 700, "GRU": 900, "GIG": 930,
 }
+
+# No nonstop service from TLV in the mock world: always connecting.
+NO_DIRECT = frozenset({"HKT", "CNX", "GRU", "GIG"})
+
+# Month -> price multiplier (peak summer and holidays dearer, shoulder months cheaper).
+SEASONALITY = {1: 0.9, 2: 0.85, 3: 0.95, 4: 1.05, 5: 1.0, 6: 1.15,
+               7: 1.35, 8: 1.35, 9: 1.05, 10: 1.0, 11: 0.85, 12: 1.15}
+
+DAILY_DRIFT = 0.06  # max +/- share a fare moves between search days
 
 HUBS = ["IST", "ATH", "FCO", "VIE", "WAW", "MUC", "ZRH", "AUH", "LCA"]
 
@@ -77,6 +93,19 @@ def _make_leg(rng: random.Random, day: date, ends: tuple[str, str], block: int, 
     return MockLeg(depart, depart + timedelta(minutes=total), layovers)
 
 
+def scaled_count(query: SearchQuery, base: int) -> int:
+    """More quotes for wider windows (a year has more fares than a month)."""
+    return base * max(1, round(query.window_days / 90))
+
+
+def market_drift(dest: str, departure: date, return_: date, as_of: date | None) -> float:
+    """Deterministic per-trip, per-search-day price factor in [1-d, 1+d]."""
+    if as_of is None:
+        return 1.0
+    r = random.Random(f"drift:{dest}:{departure}:{return_}:{as_of}")
+    return 1 + DAILY_DRIFT * (2 * r.random() - 1)
+
+
 def generate_trips(
     query: SearchQuery,
     rng: random.Random,
@@ -85,19 +114,33 @@ def generate_trips(
     price_factor: float = 1.0,
     direct_probability: float | None = None,
 ) -> Iterator[MockTrip]:
-    """Yield ``count`` random round trips inside the query window.
+    """Yield up to ``count`` random round trips inside every window of the query.
 
-    ``direct_probability`` defaults to 0.7 for short-haul and 0.35 for long-haul.
+    Only destinations the query allows are used ("everywhere" allows all).
+    ``direct_probability`` defaults to 0.7 for short-haul and 0.35 for
+    long-haul, and is 0 for routes in ``NO_DIRECT``.
     """
+    allowed = [d for d in destinations if query.allows_destination(d) and d != query.origin]
+    if not allowed:
+        return
     window = (query.latest_departure - query.earliest_departure).days
     for _ in range(count):
-        dest = rng.choice(destinations)
+        dest = rng.choice(allowed)
         departure = query.earliest_departure + timedelta(days=rng.randint(0, window))
-        trip_days = rng.randint(query.min_trip_days, query.max_trip_days)
+        nights = query.nights_range(departure)
+        if nights is None:
+            rng.random()  # keep the stream aligned
+            continue
+        trip_days = rng.randint(*nights)
         return_ = departure + timedelta(days=trip_days)
         block = FLIGHT_MINUTES.get(dest, 240)
 
-        p_direct = direct_probability if direct_probability is not None else (0.7 if block <= 300 else 0.35)
+        if dest in NO_DIRECT:
+            p_direct = 0.0
+        elif direct_probability is not None:
+            p_direct = direct_probability
+        else:
+            p_direct = 0.7 if block <= 300 else 0.35
         if rng.random() < p_direct:
             out_conn = ret_conn = False
         else:
@@ -108,6 +151,8 @@ def generate_trips(
 
         base = BASE_FARES_USD.get(dest, 200)
         price = base * price_factor * rng.uniform(0.6, 1.5) * (1 + 0.01 * trip_days)
+        price *= SEASONALITY[departure.month]
+        price *= market_drift(dest, departure, return_, query.as_of)
         if out_conn or ret_conn:
             price *= CONNECTING_DISCOUNT
         # Rare edge case: a long connecting outbound can land after the return

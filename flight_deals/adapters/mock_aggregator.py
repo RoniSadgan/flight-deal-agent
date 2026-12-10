@@ -12,7 +12,7 @@ from __future__ import annotations
 import random
 from typing import Iterable
 
-from flight_deals.adapters._mock_data import BASE_FARES_USD, MockLeg, generate_trips
+from flight_deals.adapters._mock_data import BASE_FARES_USD, MockLeg, generate_trips, scaled_count
 from flight_deals.adapters.base import RawRecord, SourceAdapter
 from flight_deals.config import DEFAULT_FX_PER_USD as FX_PER_USD
 from flight_deals.models import Deal, NotRoundTripError, SearchQuery, SourceType
@@ -54,7 +54,7 @@ class MockAggregatorAdapter(SourceAdapter):
             return list(self._records)
         rng = random.Random(f"{self.name}:{self.seed}")
         out = []
-        for i, trip in enumerate(generate_trips(query, rng, list(BASE_FARES_USD), self.count)):
+        for i, trip in enumerate(generate_trips(query, rng, list(BASE_FARES_USD), scaled_count(query, self.count))):
             one_way = (i + 1) % self.ONE_WAY_EVERY == 0
             outbound = _native_leg(trip.outbound, query.origin, trip.destination)
             outbound["CarrierIds"] = [rng.choice(self.CARRIERS)]

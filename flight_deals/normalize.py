@@ -7,47 +7,15 @@ from datetime import date, datetime, timedelta
 from typing import Mapping
 
 from flight_deals.models import Baggage, NotRoundTripError
+from flight_deals.places import AIRPORTS, display_name
 
 _CURRENCY_SYMBOLS = {"$": "USD", "€": "EUR", "£": "GBP", "₪": "ILS"}
 _DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%d/%m/%Y", "%d.%m.%Y", "%Y%m%d")
 _TIME_RE = re.compile(r"^(?P<h>\d{1,2}):(?P<m>\d{2})(?:\s*\+(?P<plus>\d))?$")
 _PRICE_RE = re.compile(r"(?P<sym>[$€£₪])?\s*(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<code>[A-Za-z]{3})?")
 
-# Minimal display names for common TLV routes; unknown codes fall back to the code.
-AIRPORT_NAMES: dict[str, str] = {
-    "ATH": "Athens",
-    "LCA": "Larnaca",
-    "PFO": "Paphos",
-    "RHO": "Rhodes",
-    "SKG": "Thessaloniki",
-    "BUD": "Budapest",
-    "PRG": "Prague",
-    "VIE": "Vienna",
-    "WAW": "Warsaw",
-    "KRK": "Krakow",
-    "OTP": "Bucharest",
-    "SOF": "Sofia",
-    "BER": "Berlin",
-    "FCO": "Rome",
-    "MXP": "Milan",
-    "BCN": "Barcelona",
-    "MAD": "Madrid",
-    "LIS": "Lisbon",
-    "CDG": "Paris",
-    "AMS": "Amsterdam",
-    "LHR": "London",
-    "LTN": "London Luton",
-    "TBS": "Tbilisi",
-    "BUS": "Batumi",
-    "DXB": "Dubai",
-    "AUH": "Abu Dhabi",
-    "BKK": "Bangkok",
-    "JFK": "New York",
-    "IST": "Istanbul",
-    "MUC": "Munich",
-    "ZRH": "Zurich",
-    "TLV": "Tel Aviv",
-}
+# Display names come from the places module (single source of truth).
+AIRPORT_NAMES: dict[str, str] = {code: display_name(code) for code in AIRPORTS}
 _NAME_TO_CODE = {name.lower(): code for code, name in AIRPORT_NAMES.items()}
 
 

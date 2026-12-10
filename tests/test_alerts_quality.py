@@ -141,8 +141,8 @@ class TestPriceAlerts:
     def test_cli_alert_section_and_json(self, capsys):
         assert main(["--today", "2026-12-10", "--alert-under", "80", "--limit", "5"]) == 0
         out = capsys.readouterr().out
-        assert "price alert: under 80 USD round-trip" in out
-        assert "Price alerts:" in out and "round-trip deal(s) under 80 USD" in out
+        assert "* = matches an alert: under 80 USD" in out
+        assert "Alerts: " in out and " new" in out and "— under 80 USD" in out
 
         assert main(["--today", "2026-12-10", "--alert-under", "80", "--alerts-only", "--json",
                      "--currency", "EUR"]) == 0
