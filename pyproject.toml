@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flight-deal-agent"
+version = "0.1.0"
+description = "Discover the cheapest flight destinations from a home airport (default TLV) across flexible dates."
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+flight-deals = "flight_deals.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["flight_deals*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
